@@ -41,7 +41,14 @@ async function main() {
     process.exit(1)
   }
 
-  const json = await res.json()
+  let json
+  try {
+    json = await res.json()
+  } catch {
+    const text = await res.text().catch(() => '<unreadable>')
+    console.error(`❌ FRED API returned non-JSON (${res.status}): ${text.slice(0, 300)}`)
+    process.exit(1)
+  }
   if (json.error_code) {
     console.error(`❌ FRED API error: ${json.error_message || json.error_code}`)
     process.exit(1)
