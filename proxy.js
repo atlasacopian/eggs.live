@@ -1,36 +1,28 @@
 import { NextResponse } from 'next/server'
-import { timingSafeEqual } from 'node:crypto'
+import { AUTH_COOKIE, authToken, safeEqual, sitePassword } from './lib/siteAuth'
 
-// Site-wide password gate (HTTP Basic Auth). The password lives only in the
-// SITE_PASSWORD env var on Vercel — never in this public repo. Any username is
-// accepted; only the password is checked. If SITE_PASSWORD is unset (e.g. local
-// dev), the site stays open.
-
-function safeEqual(a, b) {
-  const ab = Buffer.from(a)
-  const bb = Buffer.from(b)
-  return ab.length === bb.length && timingSafeEqual(ab, bb)
-}
+// Site-wide password gate. Visitors without a valid auth cookie are sent to
+// /unlock (a password-only form). If SITE_PASSWORD is unset (e.g. local dev),
+// the site stays open.
 
 export function proxy(request) {
-  const password = process.env.SITE_PASSWORD
-  if (!password) return NextResponse.next()
+  if (!sitePassword()) return NextResponse.next()
 
-  const header = request.headers.get('authorization') || ''
-  if (header.startsWith('Basic ')) {
-    try {
-      const decoded = atob(header.slice(6))
-      const supplied = decoded.slice(decoded.indexOf(':') + 1)
-      if (safeEqual(supplied, password)) return NextResponse.next()
-    } catch {
-      // malformed header — fall through to 401
-    }
+  const { pathname, search } = request.nextUrl
+  if (pathname === '/unlock' || pathname === '/api/unlock') return NextResponse.next()
+
+  const cookie = request.cookies.get(AUTH_COOKIE)?.value
+  if (cookie && safeEqual(cookie, authToken())) return NextResponse.next()
+
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json({ error: 'Password required' }, { status: 401 })
   }
 
-  return new NextResponse('Password required', {
-    status: 401,
-    headers: { 'WWW-Authenticate': 'Basic realm="eggs.live", charset="UTF-8"' },
-  })
+  const url = request.nextUrl.clone()
+  url.pathname = '/unlock'
+  url.search = ''
+  if (pathname !== '/') url.searchParams.set('next', pathname + search)
+  return NextResponse.redirect(url)
 }
 
 export const config = {
